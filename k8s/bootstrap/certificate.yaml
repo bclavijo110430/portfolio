@@ -1,0 +1,16 @@
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: portfolio-tls
+  namespace: portfolio
+spec:
+  secretName: portfolio-tls-secret
+  issuerRef:
+    name: letsencrypt-prod
+    kind: ClusterIssuer
+  dnsNames:
+    - YOUR_DOMAIN.com
+    - www.YOUR_DOMAIN.com
+    - api.YOUR_DOMAIN.com
+    - chatbot.YOUR_DOMAIN.com
+    - status.YOUR_DOMAIN.com

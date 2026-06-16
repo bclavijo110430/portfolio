@@ -1,0 +1,41 @@
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: ollama-init-models
+  namespace: portfolio
+  labels:
+    app.kubernetes.io/name: ollama-init
+    app.kubernetes.io/part-of: portfolio
+spec:
+  backoffLimit: 5
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/name: ollama-init
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: pull-models
+          image: curlimages/curl:latest
+          command:
+            - /bin/sh
+            - -c
+            - |
+              echo "Waiting for Ollama to be ready..."
+              until curl -s http://ollama:11434/ | grep -q "Ollama"; do
+                sleep 5
+              done
+              echo "Pulling phi3:mini model..."
+              curl -s http://ollama:11434/api/pull -d '{"name":"phi3:mini"}'
+              echo ""
+              echo "Pulling nomic-embed-text model..."
+              curl -s http://ollama:11434/api/pull -d '{"name":"nomic-embed-text"}'
+              echo ""
+              echo "Models pulled successfully!"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 64Mi
+            limits:
+              cpu: 200m
+              memory: 128Mi

@@ -1,0 +1,72 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: uptime-kuma-config
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: portfolio
+data:
+  monitors.yaml: |
+    monitors:
+      - name: "Portfolio Frontend"
+        type: "http"
+        url: "https://YOUR_DOMAIN.com/api/health"
+        method: "GET"
+        interval: 60
+        retry: 3
+        accepted_statuscodes:
+          - "200"
+        notification:
+          - "Discord Webhook"
+
+      - name: "Backend API"
+        type: "http"
+        url: "https://api.YOUR_DOMAIN.com/healthz"
+        method: "GET"
+        interval: 60
+        retry: 3
+        accepted_statuscodes:
+          - "200"
+        notification:
+          - "Discord Webhook"
+
+      - name: "Chatbot Service"
+        type: "http"
+        url: "https://chatbot.YOUR_DOMAIN.com/health"
+        method: "GET"
+        interval: 120
+        retry: 3
+        accepted_statuscodes:
+          - "200"
+        notification:
+          - "Discord Webhook"
+
+      - name: "ArgoCD"
+        type: "http"
+        url: "https://argocd.YOUR_DOMAIN.com/healthz"
+        method: "GET"
+        interval: 120
+        retry: 3
+        accepted_statuscodes:
+          - "200"
+        notification:
+          - "Discord Webhook"
+
+      - name: "Grafana"
+        type: "http"
+        url: "https://grafana.YOUR_DOMAIN.com/api/health"
+        method: "GET"
+        interval: 120
+        retry: 3
+        accepted_statuscodes:
+          - "200"
+        notification:
+          - "Discord Webhook"
+
+      - name: "Kubernetes API"
+        type: "kubernetes"
+        namespace: "default"
+        interval: 120
+        retry: 3
+        notification:
+          - "Discord Webhook"

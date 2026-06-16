@@ -1,0 +1,338 @@
+---
+- name: Bootstrap portfolio infrastructure
+  hosts: localhost
+  become: true
+  vars:
+    metallb_namespace: metallb-system
+    argocd_namespace: argocd
+    certmanager_namespace: cert-manager
+  tasks:
+    # ========== Add Helm Repositories ==========
+    - name: Add MetalLB Helm repo
+      community.general.helm_repository:
+        name: metallb
+        repo_url: https://metallb.github.io/metallb
+      become: false
+
+    - name: Add NGINX Ingress Helm repo
+      community.general.helm_repository:
+        name: ingress-nginx
+        repo_url: https://kubernetes.github.io/ingress-nginx
+      become: false
+
+    - name: Add cert-manager Helm repo
+      community.general.helm_repository:
+        name: jetstack
+        repo_url: https://charts.jetstack.io
+      become: false
+
+    - name: Add ArgoCD Helm repo
+      community.general.helm_repository:
+        name: argo
+        repo_url: https://argoproj.github.io/argo-helm
+      become: false
+
+    # ========== MetalLB ==========
+    - name: Check if MetalLB is installed
+      ansible.builtin.shell: |
+        kubectl get ns {{ metallb_namespace }} 2>/dev/null
+      register: metallb_ns
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Install MetalLB via Helm
+      community.general.helm:
+        name: metallb
+        chart_ref: metallb/metallb
+        namespace: "{{ metallb_namespace }}"
+        create_namespace: true
+        release_wait: true
+        values:
+          speaker:
+            enabled: true
+      when: metallb_ns.rc != 0
+      become: false
+
+    - name: Wait for MetalLB pods to be ready
+      ansible.builtin.shell: |
+        kubectl wait --for=condition=Ready pods -l app.kubernetes.io/name=metallb \
+          -n {{ metallb_namespace }} --timeout=120s
+      when: metallb_ns.rc != 0
+      changed_when: false
+      become: false
+
+    - name: Check if MetalLB IP pool exists
+      ansible.builtin.shell: |
+        kubectl get ipaddresspool -n {{ metallb_namespace }} {{ metallb_pool_name }} 2>/dev/null
+      register: metallb_pool
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Create MetalLB IP address pool
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: metallb.io/v1beta1
+          kind: IPAddressPool
+          metadata:
+            name: "{{ metallb_pool_name }}"
+            namespace: "{{ metallb_namespace }}"
+          spec:
+            addresses:
+              - "{{ metallb_address_pool }}"
+      when: metallb_pool.rc != 0
+      become: false
+
+    - name: Check if MetalLB L2Advertisement exists
+      ansible.builtin.shell: |
+        kubectl get l2advertisement -n {{ metallb_namespace }} {{ metallb_pool_name }} 2>/dev/null
+      register: metallb_l2adv
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Create MetalLB L2 advertisement
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: metallb.io/v1beta1
+          kind: L2Advertisement
+          metadata:
+            name: "{{ metallb_pool_name }}"
+            namespace: "{{ metallb_namespace }}"
+          spec:
+            ipAddressPools:
+              - "{{ metallb_pool_name }}"
+      when: metallb_l2adv.rc != 0
+      become: false
+
+    # ========== Local Path Storage ==========
+    - name: Check if local-path storage exists
+      ansible.builtin.shell: |
+        kubectl get storageclass local-path 2>/dev/null
+      register: localpath_sc
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Apply local-path storage class
+      kubernetes.core.k8s:
+        state: present
+        definition:
+          apiVersion: storage.k8s.io/v1
+          kind: StorageClass
+          metadata:
+            name: local-path
+            annotations:
+              storageclass.kubernetes.io/is-default-class: "true"
+          provisioner: rancher.io/local-path
+          volumeBindingMode: WaitForFirstConsumer
+          reclaimPolicy: Retain
+      when: localpath_sc.rc != 0
+      become: false
+
+    # ========== NGINX Ingress ==========
+    - name: Check if NGINX Ingress is installed
+      ansible.builtin.shell: |
+        kubectl get ns ingress-nginx 2>/dev/null
+      register: nginx_ns
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Install NGINX Ingress via Helm
+      community.general.helm:
+        name: ingress-nginx
+        chart_ref: ingress-nginx/ingress-nginx
+        namespace: ingress-nginx
+        create_namespace: true
+        release_wait: true
+        values:
+          controller:
+            service:
+              type: LoadBalancer
+            config:
+              use-forwarded-headers: "true"
+              compute-full-forwarded-for: "true"
+            metrics:
+              enabled: true
+              serviceMonitor:
+                enabled: false
+      when: nginx_ns.rc != 0
+      become: false
+
+    - name: Wait for NGINX Ingress to be ready
+      ansible.builtin.shell: |
+        kubectl wait --for=condition=Ready pods -l app.kubernetes.io/name=ingress-nginx \
+          -n ingress-nginx --timeout=120s
+      when: nginx_ns.rc != 0
+      changed_when: false
+      become: false
+
+    # ========== cert-manager ==========
+    - name: Check if cert-manager is installed
+      ansible.builtin.shell: |
+        kubectl get ns {{ certmanager_namespace }} 2>/dev/null
+      register: certmanager_ns
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Install cert-manager via Helm
+      community.general.helm:
+        name: cert-manager
+        chart_ref: jetstack/cert-manager
+        namespace: "{{ certmanager_namespace }}"
+        create_namespace: true
+        release_wait: true
+        values:
+          installCRDs: true
+          prometheus:
+            enabled: true
+      when: certmanager_ns.rc != 0
+      become: false
+
+    - name: Wait for cert-manager pods to be ready
+      ansible.builtin.shell: |
+        kubectl wait --for=condition=Ready pods -l app.kubernetes.io/instance=cert-manager \
+          -n {{ certmanager_namespace }} --timeout=120s
+      when: certmanager_ns.rc != 0
+      changed_when: false
+      become: false
+
+    # ========== ArgoCD ==========
+    - name: Check if ArgoCD is installed
+      ansible.builtin.shell: |
+        kubectl get ns {{ argocd_namespace }} 2>/dev/null
+      register: argocd_ns
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Install ArgoCD via Helm
+      community.general.helm:
+        name: argocd
+        chart_ref: argo/argo-cd
+        namespace: "{{ argocd_namespace }}"
+        create_namespace: true
+        release_wait: true
+        values:
+          server:
+            service:
+              type: LoadBalancer
+            extraArgs:
+              - --insecure
+            metrics:
+              enabled: true
+          controller:
+            metrics:
+              enabled: true
+          repoServer:
+            metrics:
+              enabled: true
+          applicationSet:
+            enabled: true
+      when: argocd_ns.rc != 0
+      become: false
+
+    - name: Wait for ArgoCD to be ready
+      ansible.builtin.shell: |
+        kubectl wait --for=condition=Ready pods -l app.kubernetes.io/name=argocd-server \
+          -n {{ argocd_namespace }} --timeout=120s
+      when: argocd_ns.rc != 0
+      changed_when: false
+      become: false
+
+    # ========== Prometheus + Grafana (kube-prometheus-stack) ==========
+    - name: Add Prometheus Community Helm repo
+      community.general.helm_repository:
+        name: prometheus-community
+        repo_url: https://prometheus-community.github.io/helm-charts
+      become: false
+
+    - name: Check if monitoring is installed
+      ansible.builtin.shell: |
+        kubectl get ns monitoring 2>/dev/null
+      register: monitoring_ns
+      failed_when: false
+      changed_when: false
+      become: false
+
+    - name: Install kube-prometheus-stack
+      community.general.helm:
+        name: kube-prometheus-stack
+        chart_ref: prometheus-community/kube-prometheus-stack
+        chart_version: 57.0.0
+        namespace: monitoring
+        create_namespace: true
+        release_wait: true
+        values:
+          grafana:
+            service:
+              type: LoadBalancer
+            adminPassword: portfolio-sre
+            dashboardProviders:
+              dashboardproviders.yaml:
+                apiVersion: 1
+                providers:
+                  - name: 'default'
+                    orgId: 1
+                    folder: 'SRE'
+                    type: file
+                    disableDeletion: false
+                    editable: true
+                    options:
+                      path: /tmp/dashboards
+          prometheus:
+            service:
+              type: LoadBalancer
+            prometheusSpec:
+              retention: 15d
+              storageSpec:
+                volumeClaimTemplate:
+                  spec:
+                    accessModes: ["ReadWriteOnce"]
+                    resources:
+                      requests:
+                        storage: 10Gi
+          alertmanager:
+            service:
+              type: LoadBalancer
+      when: monitoring_ns.rc != 0
+      become: false
+
+    # ========== Final verification ==========
+    - name: Verify all namespaces
+      ansible.builtin.command: kubectl get namespaces
+      register: namespaces
+      changed_when: false
+      become: false
+
+    - name: Show all namespaces
+      ansible.builtin.debug:
+        var: namespaces.stdout_lines
+
+    - name: Verify all pods
+      ansible.builtin.command: kubectl get pods -A -o wide
+      register: all_pods
+      changed_when: false
+      become: false
+
+    - name: Show all pods
+      ansible.builtin.debug:
+        var: all_pods.stdout_lines
+
+    - name: Get LoadBalancer IPs
+      ansible.builtin.shell: |
+        kubectl get svc -A -o json | jq -r '
+          .items[] | select(.spec.type=="LoadBalancer") |
+          "\(.metadata.namespace)/\(.metadata.name): \(.status.loadBalancer.ingress[0].ip // "pending")"'
+      register: lb_ips
+      changed_when: false
+      become: false
+
+    - name: Show LoadBalancer services
+      ansible.builtin.debug:
+        var: lb_ips.stdout_lines

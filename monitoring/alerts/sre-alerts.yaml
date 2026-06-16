@@ -1,0 +1,192 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: portfolio-slo-alerts
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: portfolio
+    prometheus: kube-prometheus
+    role: alert-rules
+spec:
+  groups:
+    # ========== SLO Alerts ==========
+    - name: portfolio.slo
+      rules:
+        - alert: HighErrorBudgetBurn
+          expr: |
+            (
+              sum(rate(http_requests_total{status=~"5..",namespace="portfolio"}[1h]))
+              /
+              sum(rate(http_requests_total{namespace="portfolio"}[1h]))
+            ) > (14.4 * 0.0005)
+          for: 2m
+          labels:
+            severity: critical
+            slo: availability
+          annotations:
+            summary: "High error budget burn rate"
+            description: "Error budget burning 14.4x faster than allowed. Current burn rate: {{ $value | humanizePercentage }}"
+
+        - alert: ModerateErrorBudgetBurn
+          expr: |
+            (
+              sum(rate(http_requests_total{status=~"5..",namespace="portfolio"}[6h]))
+              /
+              sum(rate(http_requests_total{namespace="portfolio"}[6h]))
+            ) > (6 * 0.0005)
+          for: 15m
+          labels:
+            severity: warning
+            slo: availability
+          annotations:
+            summary: "Moderate error budget burn rate"
+            description: "Error budget burning 6x faster than allowed."
+
+        - alert: SLOViolation
+          expr: |
+            100 * (1 - (sum(rate(http_requests_total{status=~"5..",namespace="portfolio"}[30d])) / sum(rate(http_requests_total{namespace="portfolio"}[30d])))) < 99.95
+          for: 5m
+          labels:
+            severity: critical
+            slo: availability
+          annotations:
+            summary: "SLO violation detected"
+            description: "Availability dropped below 99.95% SLO target."
+
+    # ========== Availability Alerts ==========
+    - name: portfolio.availability
+      rules:
+        - alert: ServiceDown
+          expr: up{namespace="portfolio"} == 0
+          for: 1m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Service {{ $labels.job }} is down"
+            description: "{{ $labels.job }} has been down for more than 1 minute."
+
+        - alert: PodCrashLooping
+          expr: rate(kube_pod_container_status_restarts_total{namespace="portfolio"}[15m]) > 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ $labels.pod }} is crash looping"
+            description: "Pod has restarted {{ $value }} times in the last 15 minutes."
+
+        - alert: PodNotReady
+          expr: |
+            sum by (pod) (
+              kube_pod_status_ready{namespace="portfolio", condition="true"}
+            ) == 0
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Pod {{ $labels.pod }} is not ready"
+            description: "Pod has been not ready for more than 5 minutes."
+
+    # ========== Latency Alerts ==========
+    - name: portfolio.latency
+      rules:
+        - alert: HighLatencyP99
+          expr: |
+            histogram_quantile(0.99,
+              sum(rate(http_request_duration_seconds_bucket{namespace="portfolio"}[5m])) by (le)
+            ) > 1
+          for: 5m
+          labels:
+            severity: warning
+            slo: latency
+          annotations:
+            summary: "High P99 latency detected"
+            description: "P99 latency is {{ $value | humanizeDuration }} (threshold: 1s)."
+
+        - alert: CriticalLatencyP99
+          expr: |
+            histogram_quantile(0.99,
+              sum(rate(http_request_duration_seconds_bucket{namespace="portfolio"}[5m])) by (le)
+            ) > 3
+          for: 2m
+          labels:
+            severity: critical
+            slo: latency
+          annotations:
+            summary: "Critical P99 latency"
+            description: "P99 latency exceeded 3 seconds: {{ $value | humanizeDuration }}."
+
+    # ========== Error Rate Alerts ==========
+    - name: portfolio.errors
+      rules:
+        - alert: HighErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{status=~"5..",namespace="portfolio"}[5m]))
+              /
+              sum(rate(http_requests_total{namespace="portfolio"}[5m]))
+            ) > 0.01
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High error rate detected"
+            description: "Error rate is {{ $value | humanizePercentage }} (threshold: 1%)."
+
+        - alert: CriticalErrorRate
+          expr: |
+            (
+              sum(rate(http_requests_total{status=~"5..",namespace="portfolio"}[5m]))
+              /
+              sum(rate(http_requests_total{namespace="portfolio"}[5m]))
+            ) > 0.05
+          for: 2m
+          labels:
+            severity: critical
+          annotations:
+            summary: "Critical error rate"
+            description: "Error rate is {{ $value | humanizePercentage }} (threshold: 5%)."
+
+    # ========== Resource Alerts ==========
+    - name: portfolio.resources
+      rules:
+        - alert: HighCPUUsage
+          expr: |
+            100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100) > 85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High CPU usage"
+            description: "Node CPU usage is {{ $value | humanizePercentage }}."
+
+        - alert: HighMemoryUsage
+          expr: |
+            (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "High memory usage"
+            description: "Node memory usage is {{ $value | humanizePercentage }}."
+
+        - alert: DiskSpaceLow
+          expr: |
+            (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100 > 85
+          for: 10m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Low disk space"
+            description: "Disk usage is {{ $value | humanizePercentage }}."
+
+        - alert: OllamaHighMemory
+          expr: |
+            container_memory_working_set_bytes{pod=~"ollama.*",namespace="portfolio"}
+            /
+            container_spec_memory_limit_bytes{pod=~"ollama.*",namespace="portfolio"} > 0.9
+          for: 5m
+          labels:
+            severity: warning
+          annotations:
+            summary: "Ollama high memory usage"
+            description: "Ollama pod memory usage is above 90% of limit."

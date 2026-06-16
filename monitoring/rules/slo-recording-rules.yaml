@@ -1,0 +1,74 @@
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: portfolio-recording-rules
+  namespace: monitoring
+  labels:
+    app.kubernetes.io/part-of: portfolio
+    prometheus: kube-prometheus
+    role: recording-rules
+spec:
+  groups:
+    # ========== SLO Recording Rules ==========
+    - name: portfolio.slo.recording
+      interval: 30s
+      rules:
+        - record: portfolio:http_requests:rate5m
+          expr: sum(rate(http_requests_total{namespace="portfolio"}[5m]))
+
+        - record: portfolio:http_errors:rate5m
+          expr: sum(rate(http_requests_total{namespace="portfolio",status=~"5.."}[5m]))
+
+        - record: portfolio:availability:ratio
+          expr: |
+            1 - (
+              portfolio:http_errors:rate5m
+              /
+              portfolio:http_requests:rate5m
+            )
+
+        - record: portfolio:availability:ratio30d
+          expr: |
+            1 - (
+              sum(increase(http_requests_total{namespace="portfolio",status=~"5.."}[30d]))
+              /
+              sum(increase(http_requests_total{namespace="portfolio"}[30d]))
+            )
+
+        - record: portfolio:error_budget:remaining
+          expr: |
+            (
+              1 - (0.0005)
+            )
+            -
+            (
+              sum(increase(http_requests_total{namespace="portfolio",status=~"5.."}[30d]))
+              /
+              sum(increase(http_requests_total{namespace="portfolio"}[30d]))
+            )
+
+    # ========== Latency Recording Rules ==========
+    - name: portfolio.latency.recording
+      interval: 30s
+      rules:
+        - record: portfolio:http_request_duration:p50
+          expr: histogram_quantile(0.50, sum(rate(http_request_duration_seconds_bucket{namespace="portfolio"}[5m])) by (le))
+
+        - record: portfolio:http_request_duration:p95
+          expr: histogram_quantile(0.95, sum(rate(http_request_duration_seconds_bucket{namespace="portfolio"}[5m])) by (le))
+
+        - record: portfolio:http_request_duration:p99
+          expr: histogram_quantile(0.99, sum(rate(http_request_duration_seconds_bucket{namespace="portfolio"}[5m])) by (le))
+
+    # ========== Resource Recording Rules ==========
+    - name: portfolio.resources.recording
+      interval: 30s
+      rules:
+        - record: portfolio:node_cpu_usage:percent
+          expr: 100 - (avg(rate(node_cpu_seconds_total{mode="idle"}[5m])) * 100)
+
+        - record: portfolio:node_memory_usage:percent
+          expr: (1 - node_memory_MemAvailable_bytes / node_memory_MemTotal_bytes) * 100
+
+        - record: portfolio:node_disk_usage:percent
+          expr: (1 - node_filesystem_avail_bytes{mountpoint="/"} / node_filesystem_size_bytes{mountpoint="/"}) * 100

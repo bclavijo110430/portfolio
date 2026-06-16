@@ -1,0 +1,102 @@
+---
+- name: Install k3s single-node cluster
+  hosts: localhost
+  become: true
+  vars:
+    k3s_disable:
+      - traefik
+    k3s_extra_args: >-
+      --write-kubeconfig-mode 644
+      --disable traefik
+      --node-name portfolio-node
+  tasks:
+    - name: Update apt cache
+      ansible.builtin.apt:
+        update_cache: true
+        cache_valid_time: 3600
+      when: ansible_os_family == "Debian"
+
+    - name: Install required system packages
+      ansible.builtin.apt:
+        name:
+          - curl
+          - wget
+          - open-iscsi
+          - nfs-common
+          - apt-transport-https
+          - ca-certificates
+          - gnupg
+          - python3-pip
+          - python3-kubernetes
+          - jq
+          - htop
+          - tmux
+          - unzip
+          - socat
+          - conntrack
+        state: present
+      when: ansible_os_family == "Debian"
+
+    - name: Enable and start iscsid
+      ansible.builtin.systemd:
+        name: iscsid
+        state: started
+        enabled: true
+      when: ansible_os_family == "Debian"
+
+    - name: Check if k3s is already installed
+      ansible.builtin.stat:
+        path: /usr/local/bin/k3s
+      register: k3s_installed
+
+    - name: Download and install k3s
+      ansible.builtin.shell: |
+        curl -sfL https://get.k3s.io | INSTALL_K3S_VERSION={{ k3s_version }} sh -s - server {{ k3s_extra_args }}
+      when: not k3s_installed.stat.exists
+      changed_when: true
+
+    - name: Wait for k3s to be ready
+      ansible.builtin.shell: |
+        k3s kubectl get nodes --no-headers | grep -q " Ready"
+      register: k3s_ready
+      until: k3s_ready.rc == 0
+      retries: 30
+      delay: 10
+
+    - name: Copy kubeconfig to user directory
+      ansible.builtin.copy:
+        src: /etc/rancher/k3s/k3s.yaml
+        dest: "{{ ansible_env.HOME }}/.kube/config"
+        remote_src: true
+        owner: "{{ ansible_user_id }}"
+        group: "{{ ansible_user_id }}"
+        mode: '0600'
+      become: false
+
+    - name: Fix server URL in kubeconfig
+      ansible.builtin.replace:
+        path: "{{ ansible_env.HOME }}/.kube/config"
+        regexp: '127\.0\.0\.1'
+        replace: '0.0.0.0'
+      become: false
+      changed_when: true
+
+    - name: Verify cluster is running
+      ansible.builtin.command: kubectl get nodes -o wide
+      register: cluster_nodes
+      changed_when: false
+      become: false
+
+    - name: Show cluster status
+      ansible.builtin.debug:
+        var: cluster_nodes.stdout_lines
+
+    - name: Verify system pods are running
+      ansible.builtin.command: kubectl get pods -n kube-system -o wide
+      register: system_pods
+      changed_when: false
+      become: false
+
+    - name: Show system pods
+      ansible.builtin.debug:
+        var: system_pods.stdout_lines

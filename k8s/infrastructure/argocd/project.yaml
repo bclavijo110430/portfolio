@@ -1,0 +1,40 @@
+apiVersion: argoproj.io/v1alpha1
+kind: AppProject
+metadata:
+  name: portfolio
+  namespace: argocd
+  labels:
+    app.kubernetes.io/part-of: portfolio
+  finalizers:
+    - resources-finalizer.argocd.argoproj.io
+spec:
+  description: Portfolio SRE infrastructure and applications
+  sourceRepos:
+    - 'https://github.com/YOUR_USER/portfolio.git'
+  destinations:
+    - namespace: portfolio
+      server: https://kubernetes.default.svc
+    - namespace: monitoring
+      server: https://kubernetes.default.svc
+  clusterResourceWhitelist:
+    - group: ''
+      kind: Namespace
+  namespaceResourceWhitelist:
+    - group: ''
+      kind: '*'
+    - group: apps
+      kind: '*'
+    - group: networking.k8s.io
+      kind: '*'
+    - group: autoscaling
+      kind: '*'
+    - group: policy
+      kind: '*'
+    - group: batch
+      kind: '*'
+    - group: storage.k8s.io
+      kind: '*'
+    - group: cert-manager.io
+      kind: '*'
+  orphanedResources:
+    warn: true

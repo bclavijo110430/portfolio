@@ -1,0 +1,9 @@
+---
+- name: Full portfolio infrastructure setup
+  import_playbook: k3s-install.yml
+
+- name: Install CLI tools
+  import_playbook: setup-cli.yml
+
+- name: Bootstrap infrastructure services
+  import_playbook: bootstrap.yml
